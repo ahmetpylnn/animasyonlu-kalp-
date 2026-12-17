@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dönen 3D Kalp</title>
+<meta name="claude:search" content="Siyah arka planda pembeden maviye renk geçişli ince ipliklerden örülmüş, dönen ve atan 3D kalp animasyonu. Sürükleyerek çevrilir, dokununca ışıklar saçılır. Neon heart, spinning heart.">
+<style>
+:root{box-sizing:border-box;color-scheme:dark;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;overflow:hidden;background:#000}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Dönen 3D kalp animasyonu"></canvas>
+<script>
+const cv=document.getElementById('c'),g=cv.getContext('2d'),TAU=Math.PI*2;
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let W,H,S,grad;
+function resize(){
+  const d=Math.min(devicePixelRatio||1,2);
+  W=cv.clientWidth;H=cv.clientHeight;
+  cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);
+  S=Math.min(W,H*.9)/40;
+  grad=g.createLinearGradient(0,H/2-16*S,0,H/2+17*S);
+  [[0,'#ff7ac8'],[.25,'#ff2e7e'],[.5,'#b42cd6'],[.75,'#3b3cff'],[1,'#5cc8ff']].forEach(s=>grad.addColorStop(...s));
+}
+addEventListener('resize',resize);resize();
+
+/* Kalp eğrisi ve etrafına sarılan tüp */
+const N=260;
+const curve=Array.from({length:N},(_,i)=>{
+  const t=i/N*TAU;
+  return [16*Math.sin(t)**3, -(13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t))-2.5];
+});
+const raw=curve.map((_,i)=>{
+  const a=curve[(i+N-1)%N],b=curve[(i+1)%N],x=b[1]-a[1],y=a[0]-b[0],l=Math.hypot(x,y)||1;
+  return [x/l,y/l];
+});
+const normal=raw.map((_,i)=>{           // sivri uçlarda yumuşatma
+  let x=0,y=0;
+  for(let k=-9;k<=9;k++){const n=raw[(i+k+N)%N];x+=n[0];y+=n[1];}
+  const l=Math.hypot(x,y)||1;return [x/l,y/l];
+});
+const STRANDS=80;
+const strands=Array.from({length:STRANDS},(_,s)=>{
+  return {phase:s/STRANDS*TAU*5,twist:s%2?9:-7,r:2.5*(.8+.25*Math.random()),delay:(s%8)*.09};
+});
+const ease=v=>{v=Math.max(0,Math.min(1,v));return v*v*(3-2*v)};
+// iplik noktası: dağınık sarmaldan kalbe doğru toplanır
+function point(s,i,t){
+  i=(i+N)%N;
+  const u=Math.min(i,N-i)/(N/2);              // tepeden uca örülme sırası
+  const loose=1-ease((t-.3-s.delay-u*1.8)/1.9);
+  const f=s.phase+s.twist*i/N*TAU+t*.7+loose*9;
+  const r=s.r*(1+loose*4.5),c=Math.cos(f)*r;
+  const k=1+loose*.35;
+  return [curve[i][0]*k+normal[i][0]*c, curve[i][1]*k+normal[i][1]*c, Math.sin(f)*r];
+}
+
+const dust=Array.from({length:220},()=>({i:Math.random()*N|0,a:Math.random()*TAU,life:Math.random(),v:.5+Math.random()}));
+const sparks=[];
+let start=performance.now(),last=start,angle=0,tilt=-.08,spin=.01,drag=null;
+
+function frame(now){
+  const dt=Math.min(3,(now-last)/16.7);last=now;
+  const t=(now-start)/1000+(calm?5:0);
+  if(!drag){spin+=((calm?.003:.012)-spin)*.03*dt;if(t>6.6)angle+=spin*dt;}
+  const turn=angle+(calm?0:TAU*ease((t-4.4)/2.4));  // örülünce tam tur
+  const beat=calm?1:1+.08*ease(t-4.5)*(Math.sin(t*3.4)**16+.6*Math.sin(t*3.4-.55)**16);
+  const ca=Math.cos(turn),sa=Math.sin(turn),ct=Math.cos(tilt),st=Math.sin(tilt);
+  const project=(x,y,z)=>{
+    const X=x*ca+z*sa,Z=z*ca-x*sa,Y=y*ct-Z*st,D=y*st+Z*ct;
+    const m=70/(70-D)*S*beat;
+    return [W/2+X*m,H/2+Y*m];
+  };
+
+  g.globalCompositeOperation='source-over';g.globalAlpha=1;
+  g.fillStyle='#000';g.fillRect(0,0,W,H);
+  g.globalCompositeOperation='lighter';
+
+  const ready=ease((t-3.8)/1.2),fade=ease(t/1.2);
+  const paths=strands.map(s=>{
+    const path=new Path2D();
+    for(let i=0;i<=N;i++){
+      const p=point(s,i,t),q=project(p[0],p[1],p[2]);
+      i?path.lineTo(q[0],q[1]):path.moveTo(q[0],q[1]);
+    }
+    return path;
+  });
+  g.strokeStyle=grad;
+  paths.forEach((p,i)=>{
+    if(i%5===0){g.globalAlpha=.07*ready;g.lineWidth=S*1.5;g.stroke(p);}  // neon parıltı
+    g.globalAlpha=.55*fade;g.lineWidth=.8;g.stroke(p);
+  });
+
+  // ipliklerde gezen ışıklar
+  g.fillStyle='#fff';
+  for(let k=0;k<26;k++){
+    const s=strands[k*3],i=Math.floor(t*55+k*41)%N;
+    for(let j=0;j<7;j++){
+      const p=point(s,i-j*2,t),q=project(p[0],p[1],p[2]);
+      g.globalAlpha=.9*ready*(1-j/7);
+      g.beginPath();g.arc(q[0],q[1],1.9*(1-j/9),0,TAU);g.fill();
+    }
+  }
+
+  // kalpten yayılan toz
+  g.fillStyle=grad;
+  for(const d of dust){
+    d.life+=.006*d.v*dt;
+    if(d.life>1){d.life=0;d.i=Math.random()*N|0;}
+    const c=curve[d.i],n=normal[d.i],off=2.5+d.life*6;
+    const q=project(c[0]+n[0]*off*Math.abs(Math.cos(d.a)),c[1]+n[1]*off*Math.abs(Math.cos(d.a))-d.life*2,Math.sin(d.a)*off);
+    g.globalAlpha=(1-d.life)*ready;g.fillRect(q[0],q[1],2,2);
+  }
+
+  for(let i=sparks.length-1;i>=0;i--){
+    const b=sparks[i];
+    b.x+=b.vx*dt;b.y+=b.vy*dt;b.vy+=.04*dt;b.life-=.015*dt;
+    if(b.life<=0){sparks.splice(i,1);continue;}
+    g.globalAlpha=b.life;g.fillStyle=b.c;
+    g.beginPath();g.arc(b.x,b.y,3*b.life,0,TAU);g.fill();
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+cv.addEventListener('pointerdown',e=>{
+  drag={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId);
+  for(let i=0;i<40;i++){const a=Math.random()*TAU,v=1+Math.random()*4;
+    sparks.push({x:e.clientX,y:e.clientY,vx:Math.cos(a)*v,vy:Math.sin(a)*v,life:1,c:i%2?'#ff5aa8':'#5cc8ff'});}
+});
+cv.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  spin=(e.clientX-drag.x)*.008;angle+=spin;
+  tilt=Math.max(-.8,Math.min(.8,tilt-(e.clientY-drag.y)*.006));
+  drag={x:e.clientX,y:e.clientY};
+});
+cv.addEventListener('pointerup',()=>drag=null);
+cv.addEventListener('pointercancel',()=>drag=null);
+cv.addEventListener('dblclick',()=>{start=performance.now();angle=0;tilt=-.08;});
+</script>
+</body>
+</html>
